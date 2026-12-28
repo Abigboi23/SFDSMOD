@@ -1,3 +1,5 @@
+#include "dsr_sdk/sdk.hpp"
+
 #include <windows.h>
 
 #include <mutex>
@@ -75,6 +77,10 @@ HRESULT WINAPI DirectInput8Create(
     void** ppvOut,
     void* punkOuter) {
     LoadRealDinput8();
+    static std::once_flag notifyOnce;
+    std::call_once(notifyOnce, []() {
+        dsr::SdkRuntime::Instance().NotifyDirectInput8Create();
+    });
     if (g_directInput8Create == nullptr) {
         return E_FAIL;
     }

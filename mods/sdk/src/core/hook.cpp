@@ -35,6 +35,46 @@ void HookManager::Shutdown() {
     initialized_ = false;
 }
 
+bool HookManager::Create(
+    const std::string& name,
+    std::uintptr_t targetAddress,
+    void* detour,
+    void** originalOut) {
+    if (!initialized_ || targetAddress == 0 || detour == nullptr) {
+        DSR_LOG_ERROR("hook", "Invalid Create request for '%s'", name.c_str());
+        return false;
+    }
+
+    LPVOID target = reinterpret_cast<LPVOID>(targetAddress);
+    const MH_STATUS createSt = MH_CreateHook(target, detour, originalOut);
+    if (createSt != MH_OK) {
+        DSR_LOG_ERROR("hook", "MH_CreateHook('%s' @ 0x%llx) failed: %s",
+            name.c_str(),
+            static_cast<unsigned long long>(targetAddress),
+            MH_StatusToString(createSt));
+        return false;
+    }
+
+    inlineTargets_.push_back(targetAddress);
+    DSR_LOG_INFO("hook", "Queued inline hook '%s' @ 0x%llx",
+        name.c_str(),
+        static_cast<unsigned long long>(targetAddress));
+    return true;
+}
+
+bool HookManager::EnableAll() {
+    if (!initialized_) {
+        return false;
+    }
+    const MH_STATUS st = MH_EnableHook(MH_ALL_HOOKS);
+    if (st != MH_OK && st != MH_ERROR_ENABLED) {
+        DSR_LOG_ERROR("hook", "MH_EnableHook(ALL) failed: %s", MH_StatusToString(st));
+        return false;
+    }
+    DSR_LOG_INFO("hook", "Enabled all queued inline hooks (%zu total)", inlineTargets_.size());
+    return true;
+}
+
 bool HookManager::CreateAndEnable(
     const std::string& name,
     std::uintptr_t targetAddress,

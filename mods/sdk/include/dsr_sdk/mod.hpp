@@ -18,6 +18,9 @@ public:
     /// Called once during SDK startup after MinHook is initialized.
     virtual bool OnLoad(SdkContext& ctx) = 0;
 
+    /// Called on the game's first DirectInput8Create call (after CRT/WinMain startup).
+    virtual void OnDirectInput8Create(SdkContext& /*ctx*/) {}
+
     /// Called during DLL_PROCESS_DETACH before hooks are torn down.
     virtual void OnUnload(SdkContext& ctx) = 0;
 };

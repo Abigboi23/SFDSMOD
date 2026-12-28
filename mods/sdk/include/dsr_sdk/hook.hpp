@@ -13,6 +13,30 @@ public:
     void Shutdown();
     bool IsInitialized() const { return initialized_; }
 
+    /// Queues an inline detour via MH_CreateHook without enabling it yet.
+    /// Call EnableAll() after queueing a batch to patch all targets in one pass.
+    bool Create(
+        const std::string& name,
+        std::uintptr_t targetAddress,
+        void* detour,
+        void** originalOut);
+
+    template <typename FnPtr>
+    bool Create(
+        const std::string& name,
+        std::uintptr_t targetAddress,
+        FnPtr detour,
+        FnPtr* originalOut) {
+        return Create(
+            name,
+            targetAddress,
+            reinterpret_cast<void*>(detour),
+            reinterpret_cast<void**>(originalOut));
+    }
+
+    /// Enables all queued inline hooks in a single MinHook batch pass.
+    bool EnableAll();
+
     /// Installs and enables an inline detour at targetAddress.
     bool CreateAndEnable(
         const std::string& name,

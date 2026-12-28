@@ -161,11 +161,9 @@ void DestroyExpandedGuestArray(std::uint8_t* gdm) {
     g_state.origStatusArray = nullptr;
 }
 
-void* Hook_GameDataMan_Ctor(void* self) {
-    void* res = g_origGdmCtor(self);
-    auto* gdm = static_cast<std::uint8_t*>(self);
-    if (gdm == nullptr) {
-        return res;
+bool ExpandGameDataMan(std::uint8_t* gdm) {
+    if (gdm == nullptr || g_state.guestArray != nullptr) {
+        return false;
     }
 
     g_state.origGuestArray = *reinterpret_cast<void**>(gdm + kGdmGuestArrayOff);
@@ -177,7 +175,7 @@ void* Hook_GameDataMan_Ctor(void* self) {
     auto* raw = static_cast<std::uint8_t*>(_aligned_malloc(totalBytes, 16));
     if (raw == nullptr) {
         DSR_LOG_ERROR("session16p", "Failed allocating %zu-byte expanded guest PlayerGameData array", totalBytes);
-        return res;
+        return false;
     }
     std::memset(raw, 0, totalBytes);
 
@@ -207,6 +205,23 @@ void* Hook_GameDataMan_Ctor(void* self) {
 
     DSR_LOG_INFO("session16p", "Expanded GameDataMan guest array to %u slots (%u total players)",
         g_state.targetGuestSlots, g_state.targetTotalPlayers);
+    return true;
+}
+
+void* Hook_GameDataMan_Ctor(void* self) {
+    DSR_LOG_INFO("session16p", "Hook_GameDataMan_Ctor entered (self=%p)", self);
+    void* res = g_origGdmCtor(self);
+    auto* gdm = static_cast<std::uint8_t*>(self);
+    if (gdm == nullptr) {
+        return res;
+    }
+    DSR_LOG_INFO("session16p", "Original GameDataMan_Ctor returned (res=%p, origGuest=%p, origStatus=%p, extraParam=%p)",
+        res,
+        *reinterpret_cast<void**>(gdm + kGdmGuestArrayOff),
+        *reinterpret_cast<void**>(gdm + kGdmStatusArrayOff),
+        *reinterpret_cast<void**>(gdm + kGdmExtraParamOff));
+
+    ExpandGameDataMan(gdm);
     return res;
 }
 
@@ -215,21 +230,29 @@ void Hook_GameDataMan_Dtor(void* self) {
     g_origGdmDtor(self);
 }
 
+void PatchSessionManagerCaps(std::uint8_t* base) {
+    if (base == nullptr) {
+        return;
+    }
+    *reinterpret_cast<std::uint32_t*>(base + kSessMaxPlayersOff) = g_state.targetTotalPlayers;
+    *reinterpret_cast<std::uint32_t*>(base + kSessAltCapOff) = g_state.targetTotalPlayers;
+    DSR_LOG_INFO("session16p", "Patched FrpgSessionManagerImp caps (+0xf4/+0x2e8) to %u",
+        g_state.targetTotalPlayers);
+}
+
 void* Hook_SessionManager_Ctor(void* self, void* a2, void* a3, void* a4) {
     void* res = g_origSessionCtor(self, a2, a3, a4);
-    if (self != nullptr) {
-        auto* base = static_cast<std::uint8_t*>(self);
-        *reinterpret_cast<std::uint32_t*>(base + kSessMaxPlayersOff) = g_state.targetTotalPlayers;
-        *reinterpret_cast<std::uint32_t*>(base + kSessAltCapOff) = g_state.targetTotalPlayers;
-        DSR_LOG_INFO("session16p", "Patched FrpgSessionManagerImp caps (+0xf4/+0x2e8) to %u",
-            g_state.targetTotalPlayers);
-    }
+    PatchSessionManagerCaps(static_cast<std::uint8_t*>(self));
     return res;
 }
 
-void Hook_WorldChrMan_AllocRemotePool(WorldChrManSlotPool* pool) {
+bool ExpandWorldChrManRemotePool(WorldChrManSlotPool* pool, bool allowFallback) {
     if (pool == nullptr) {
-        return;
+        return false;
+    }
+    if (pool->entries != nullptr &&
+        pool->capacity >= static_cast<std::int32_t>(g_state.targetTotalPlayers)) {
+        return true;
     }
 
     const auto freePool = reinterpret_cast<FnFreeSlotPool>(
@@ -239,9 +262,11 @@ void Hook_WorldChrMan_AllocRemotePool(WorldChrManSlotPool* pool) {
     auto heapPtr = dsr::mem::TryRead<std::uintptr_t>(
         dsr::mem::Rebase(dsr::addr::globals::GameHeapPtr));
     if (!heapPtr || *heapPtr == 0) {
-        DSR_LOG_ERROR("session16p", "GameHeapPtr null in AllocRemotePool; falling back to vanilla");
-        g_origAllocRemotePool(pool);
-        return;
+        DSR_LOG_ERROR("session16p", "GameHeapPtr null in AllocRemotePool");
+        if (allowFallback && g_origAllocRemotePool != nullptr) {
+            g_origAllocRemotePool(pool);
+        }
+        return false;
     }
 
     void* heap = reinterpret_cast<void*>(*heapPtr);
@@ -253,9 +278,11 @@ void Hook_WorldChrMan_AllocRemotePool(WorldChrManSlotPool* pool) {
     const std::size_t bytes = count * kWcmPoolEntrySize;
     auto* entries = static_cast<std::uint8_t*>(heapAlloc(heap, bytes, 8));
     if (entries == nullptr) {
-        DSR_LOG_ERROR("session16p", "Failed allocating %zu-byte WorldChrMan remote pool; falling back", bytes);
-        g_origAllocRemotePool(pool);
-        return;
+        DSR_LOG_ERROR("session16p", "Failed allocating %zu-byte WorldChrMan remote pool", bytes);
+        if (allowFallback && g_origAllocRemotePool != nullptr) {
+            g_origAllocRemotePool(pool);
+        }
+        return false;
     }
 
     std::memset(entries, 0, bytes);
@@ -270,6 +297,11 @@ void Hook_WorldChrMan_AllocRemotePool(WorldChrManSlotPool* pool) {
 
     DSR_LOG_INFO("session16p", "Expanded WorldChrManImp+0x38 remote pool to %zu slots (%zu bytes)",
         count, bytes);
+    return true;
+}
+
+void Hook_WorldChrMan_AllocRemotePool(WorldChrManSlotPool* pool) {
+    ExpandWorldChrManRemotePool(pool, true);
 }
 
 void* Hook_GetGuestSlot(std::uint32_t slot) {
@@ -479,14 +511,41 @@ public:
 
         DSR_LOG_WARN("session16p",
             "Experimental GameDataMan/SessionManager 16-player hooks enabled (max_players=%u). "
-            "Test OFFLINE only; WorldChrManImp (.text[8]) & P2P transport hooks are still WIP.",
+            "Deferring .text patches until DirectInput8Create to avoid early startup checks.",
             g_state.targetTotalPlayers);
+        return true;
+    }
 
-        bool ok = true;
-        auto addHook = [&](const char* label, std::uintptr_t va, auto detour, auto* orig) {
-            if (!ctx.hooks.CreateAndEnable(label, dsr::mem::Rebase(va), detour, orig)) {
-                ok = false;
+    void OnDirectInput8Create(dsr::SdkContext& ctx) override {
+        if (hooksInstalled_) {
+            return;
+        }
+        hooksInstalled_ = true;
+
+        if (auto* gdm = GetGameDataMan(); gdm != nullptr) {
+            DSR_LOG_INFO("session16p", "GameDataMan already constructed (%p); expanding in-place", gdm);
+            ExpandGameDataMan(gdm);
+        }
+
+        if (auto sessAddr = dsr::mem::TryRead<std::uintptr_t>(
+                dsr::mem::Rebase(dsr::addr::globals::FrpgSessionManagerImpPtr));
+            sessAddr && *sessAddr != 0) {
+            PatchSessionManagerCaps(reinterpret_cast<std::uint8_t*>(*sessAddr));
+        }
+
+        if (auto wcmAddr = dsr::mem::TryRead<std::uintptr_t>(
+                dsr::mem::Rebase(dsr::addr::globals::WorldChrManImpPtr));
+            wcmAddr && *wcmAddr != 0) {
+            auto* pool = reinterpret_cast<WorldChrManSlotPool*>(*wcmAddr + 0x38);
+            if (pool->used == 0 && pool->capacity < static_cast<std::int32_t>(g_state.targetTotalPlayers)) {
+                DSR_LOG_INFO("session16p", "WorldChrManImp already constructed (0x%llx, cap=%d); expanding remote pool",
+                    static_cast<unsigned long long>(*wcmAddr), pool->capacity);
+                ExpandWorldChrManRemotePool(pool, false);
             }
+        }
+
+        auto addHook = [&](const char* label, std::uintptr_t va, auto detour, auto* orig) {
+            ctx.hooks.Create(label, dsr::mem::Rebase(va), detour, orig);
         };
 
         addHook("GameDataMan_Ctor", dsr::addr::funcs::GameDataMan_Ctor, &Hook_GameDataMan_Ctor, &g_origGdmCtor);
@@ -511,12 +570,15 @@ public:
         addHook("GameDataMan_SetExtraFlagGlobal", dsr::addr::funcs::GameDataMan_SetExtraFlagGlobal, &Hook_SetExtraFlagGlobal, &g_origSetExtraGlobal);
         addHook("GameDataMan_GetExtraFlagGlobal", dsr::addr::funcs::GameDataMan_GetExtraFlagGlobal, &Hook_GetExtraFlagGlobal, &g_origGetExtraGlobal);
 
-        return ok;
+        ctx.hooks.EnableAll();
     }
 
     void OnUnload(dsr::SdkContext&) override {
         DestroyExpandedGuestArray(GetGameDataMan());
     }
+
+private:
+    bool hooksInstalled_ = false;
 };
 
 DSR_REGISTER_MOD(Session16pMod);
