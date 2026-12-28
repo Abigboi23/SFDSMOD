@@ -15,7 +15,34 @@ FetchContent_Declare(
     GIT_TAG        c3fcafdc10146beb5919319d0683e44e3c30d537 # v1.3.4
     GIT_SHALLOW    TRUE
 )
-FetchContent_MakeAvailable(minhook)
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG        v1.91.8
+    GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(minhook imgui)
+
+add_library(imgui_dx11 STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp
+)
+target_include_directories(imgui_dx11
+    PUBLIC
+        ${imgui_SOURCE_DIR}
+        ${imgui_SOURCE_DIR}/backends
+)
+target_link_libraries(imgui_dx11
+    PUBLIC
+        d3d11
+        d3dcompiler
+        dxgi
+        dwmapi
+)
 
 # Reusable static SDK core library (used by dinput8.dll and tests)
 add_library(dsr_sdk_core STATIC
@@ -25,6 +52,7 @@ add_library(dsr_sdk_core STATIC
     src/core/memory.cpp
     src/core/rtti.cpp
     src/core/sdk.cpp
+    src/net/p2p_session.cpp
 )
 
 target_include_directories(dsr_sdk_core
@@ -36,6 +64,7 @@ target_link_libraries(dsr_sdk_core
     PUBLIC
         minhook
         psapi
+        ws2_32
 )
 
 target_compile_definitions(dsr_sdk_core
@@ -55,8 +84,10 @@ add_library(dinput8 SHARED
     src/dllmain.cpp
     src/proxy/dinput8_proxy.cpp
     src/proxy/dinput8.def
+    src/core/overlay.cpp
     src/modules/diagnostics_mod.cpp
     src/modules/session_16p_mod.cpp
+    src/modules/server_browser_mod.cpp
 )
 
 set_target_properties(dinput8 PROPERTIES
@@ -68,6 +99,7 @@ set_target_properties(dinput8 PROPERTIES
 target_link_libraries(dinput8
     PRIVATE
         dsr_sdk_core
+        imgui_dx11
 )
 
 if(MINGW)

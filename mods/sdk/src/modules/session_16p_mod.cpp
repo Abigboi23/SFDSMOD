@@ -2,6 +2,7 @@
 #include "dsr_sdk/log.hpp"
 #include "dsr_sdk/memory.hpp"
 #include "dsr_sdk/mod.hpp"
+#include "dsr_sdk/net/p2p_session.hpp"
 #include "dsr_sdk/sdk.hpp"
 
 #include <algorithm>
@@ -65,6 +66,32 @@ using FnExtraFlagGlobal = std::uint8_t (*)(std::int32_t playerId);
 using FnOnlineIdIsLocal = std::uint8_t (*)(const void* onlineId);
 using FnOnlineIdCopy = void* (*)(void* dst64, const void* src);
 using FnSessionFindGuestSlot = std::int32_t (*)(void* sessionMgr, void* copiedOnlineId);
+using FnSessionOnlineReady = std::uint8_t (*)();
+
+// SteamNetworking005 vtable methods (ISteamNetworking) observed in 0x1410ba17c / 0x1410b87c2 / 0x1410b6d5b / 0x1410bdf69
+using FnSteamSendP2P = std::uint8_t (*)(
+    void* self,
+    std::uint64_t steamIdRemote,
+    const void* pubData,
+    std::uint32_t cubData,
+    int sendType,
+    int channel);
+using FnSteamIsP2PAvail = std::uint8_t (*)(void* self, std::uint32_t* outMsgSize, int channel);
+using FnSteamReadP2P = std::uint8_t (*)(
+    void* self,
+    void* pubDest,
+    std::uint32_t cubDest,
+    std::uint32_t* outMsgSize,
+    std::uint64_t* outSteamIdRemote,
+    int channel);
+using FnSteamPeerBool = std::uint8_t (*)(void* self, std::uint64_t steamIdRemote);
+
+FnSessionOnlineReady g_origOnlineReady = nullptr;
+FnSteamSendP2P g_origSteamSendP2P = nullptr;
+FnSteamIsP2PAvail g_origSteamIsP2PAvail = nullptr;
+FnSteamReadP2P g_origSteamReadP2P = nullptr;
+FnSteamPeerBool g_origSteamAcceptP2P = nullptr;
+FnSteamPeerBool g_origSteamCloseP2P = nullptr;
 
 FnGameDataManCtor g_origGdmCtor = nullptr;
 FnGameDataManDtor g_origGdmDtor = nullptr;
@@ -493,6 +520,94 @@ std::uint8_t Hook_GetExtraFlagThis(void* /*self*/, std::int32_t playerId) {
 /// Installs all hooks needed to expand GameDataMan & FrpgSessionManagerImp to 16 players.
 /// Note: Full 16-player sessions also require expanding WorldChrManImp's .text[8] slot
 /// allocator (0x1403718f0) and replacing FromNet matchmaking RPCs with custom P2P.
+std::uint8_t Hook_SessionOnlineReady() {
+    if (dsr::net::P2pSessionService::Instance().IsCustomP2pActive()) {
+        return 1;
+    }
+    return g_origOnlineReady != nullptr ? g_origOnlineReady() : 0;
+}
+
+std::uint8_t Hook_SteamSendP2P(
+    void* self,
+    std::uint64_t steamIdRemote,
+    const void* pubData,
+    std::uint32_t cubData,
+    int sendType,
+    int channel) {
+    auto& p2p = dsr::net::P2pSessionService::Instance();
+    if (p2p.IsCustomP2pActive()) {
+        return p2p.SendP2pPacket(steamIdRemote, channel, pubData, cubData) ? 1 : 0;
+    }
+    return g_origSteamSendP2P != nullptr
+        ? g_origSteamSendP2P(self, steamIdRemote, pubData, cubData, sendType, channel)
+        : 0;
+}
+
+std::uint8_t Hook_SteamIsP2PAvailable(void* self, std::uint32_t* outMsgSize, int channel) {
+    auto& p2p = dsr::net::P2pSessionService::Instance();
+    if (p2p.IsCustomP2pActive()) {
+        return p2p.IsP2pPacketAvailable(outMsgSize, channel) ? 1 : 0;
+    }
+    return g_origSteamIsP2PAvail != nullptr
+        ? g_origSteamIsP2PAvail(self, outMsgSize, channel)
+        : 0;
+}
+
+std::uint8_t Hook_SteamReadP2P(
+    void* self,
+    void* pubDest,
+    std::uint32_t cubDest,
+    std::uint32_t* outMsgSize,
+    std::uint64_t* outSteamIdRemote,
+    int channel) {
+    auto& p2p = dsr::net::P2pSessionService::Instance();
+    if (p2p.IsCustomP2pActive()) {
+        return p2p.ReadP2pPacket(pubDest, cubDest, outMsgSize, outSteamIdRemote, channel) ? 1 : 0;
+    }
+    return g_origSteamReadP2P != nullptr
+        ? g_origSteamReadP2P(self, pubDest, cubDest, outMsgSize, outSteamIdRemote, channel)
+        : 0;
+}
+
+std::uint8_t Hook_SteamAcceptP2P(void* self, std::uint64_t steamIdRemote) {
+    if (dsr::net::P2pSessionService::Instance().IsCustomP2pActive()) {
+        return 1;
+    }
+    return g_origSteamAcceptP2P != nullptr ? g_origSteamAcceptP2P(self, steamIdRemote) : 0;
+}
+
+std::uint8_t Hook_SteamCloseP2P(void* self, std::uint64_t steamIdRemote) {
+    if (dsr::net::P2pSessionService::Instance().IsCustomP2pActive()) {
+        return 1;
+    }
+    return g_origSteamCloseP2P != nullptr ? g_origSteamCloseP2P(self, steamIdRemote) : 0;
+}
+
+void InstallSteamNetworkingBridge(dsr::SdkContext& ctx) {
+    const std::uintptr_t netPtrSlot = dsr::mem::Rebase(dsr::addr::globals::SteamInterfacesPtr) + 0x40;
+    const auto steamNetObj = dsr::mem::TryRead<std::uintptr_t>(netPtrSlot);
+    if (!steamNetObj || *steamNetObj == 0) {
+        DSR_LOG_WARN("session16p", "SteamNetworking005 interface not ready yet; skipping P2P vtable bridge");
+        return;
+    }
+    const auto vtableAddr = dsr::mem::TryRead<std::uintptr_t>(*steamNetObj);
+    if (!vtableAddr || *vtableAddr == 0) {
+        DSR_LOG_WARN("session16p", "SteamNetworking005 vtable unreadable; skipping P2P vtable bridge");
+        return;
+    }
+
+    ctx.hooks.HookVTableSlot("SteamNet_SendP2PPacket", *vtableAddr, 0,
+        reinterpret_cast<void*>(&Hook_SteamSendP2P), reinterpret_cast<void**>(&g_origSteamSendP2P));
+    ctx.hooks.HookVTableSlot("SteamNet_IsP2PPacketAvailable", *vtableAddr, 1,
+        reinterpret_cast<void*>(&Hook_SteamIsP2PAvailable), reinterpret_cast<void**>(&g_origSteamIsP2PAvail));
+    ctx.hooks.HookVTableSlot("SteamNet_ReadP2PPacket", *vtableAddr, 2,
+        reinterpret_cast<void*>(&Hook_SteamReadP2P), reinterpret_cast<void**>(&g_origSteamReadP2P));
+    ctx.hooks.HookVTableSlot("SteamNet_AcceptP2PSessionWithUser", *vtableAddr, 3,
+        reinterpret_cast<void*>(&Hook_SteamAcceptP2P), reinterpret_cast<void**>(&g_origSteamAcceptP2P));
+    ctx.hooks.HookVTableSlot("SteamNet_CloseP2PSessionWithUser", *vtableAddr, 4,
+        reinterpret_cast<void*>(&Hook_SteamCloseP2P), reinterpret_cast<void**>(&g_origSteamCloseP2P));
+}
+
 class Session16pMod final : public dsr::IMod {
 public:
     std::string_view Name() const override { return "sdk.session_16p"; }
@@ -569,6 +684,12 @@ public:
         addHook("GameDataMan_GetExtraFlagThis", dsr::addr::funcs::GameDataMan_GetExtraFlagById, &Hook_GetExtraFlagThis, &g_origGetExtraThis);
         addHook("GameDataMan_SetExtraFlagGlobal", dsr::addr::funcs::GameDataMan_SetExtraFlagGlobal, &Hook_SetExtraFlagGlobal, &g_origSetExtraGlobal);
         addHook("GameDataMan_GetExtraFlagGlobal", dsr::addr::funcs::GameDataMan_GetExtraFlagGlobal, &Hook_GetExtraFlagGlobal, &g_origGetExtraGlobal);
+
+        if (ctx.config.GetBool("session_16p", "p2p_bridge", true)) {
+            addHook("SessionTransport_OnlineReady", dsr::addr::funcs::SessionTransport_OnlineReady,
+                &Hook_SessionOnlineReady, &g_origOnlineReady);
+            InstallSteamNetworkingBridge(ctx);
+        }
 
         ctx.hooks.EnableAll();
     }

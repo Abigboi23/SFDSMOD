@@ -28,6 +28,12 @@ namespace globals {
 
     // [Observed] 0x14033ee81 / 0x140754c68: primary DLAllocator / GameHeap pointer
     inline constexpr std::uintptr_t GameHeapPtr              = 0x141b68f10ULL;
+
+    // [Observed] 0x140808b81 / 0x140809529: TitleStep_forWin32 singleton pointer (non-null on Title Screen)
+    inline constexpr std::uintptr_t TitleStepPtr             = 0x141c8b328ULL;
+
+    // [Observed] 0x1400c5df0 / 0x1410b7ca2: SteamInterfacesContext (SteamClient/Matchmaking/Networking)
+    inline constexpr std::uintptr_t SteamInterfacesPtr       = 0x141a25020ULL;
 } // namespace globals
 
 /// MSVC x64 RTTI vftable VAs (.rdata) recovered via analysis/dsr_rtti_vtables.json.
@@ -91,6 +97,16 @@ namespace funcs {
     inline constexpr std::uintptr_t WorldChrMan_FreeSlotPool      = 0x14033efa0ULL; // frees pool->entries via GameHeap
     inline constexpr std::uintptr_t WorldChrMan_BindRemoteSlot    = 0x1403718f0ULL; // jumps into .text[8] @ 0x142a8e7b9
     inline constexpr std::uintptr_t MsbRes_GetPartCount           = 0x14051f780ULL; // returns MSB count for partType <= 0xb
+
+    // Steamworks / DLNRD SessionTransport & SteamSessionLight
+    inline constexpr std::uintptr_t SessionTransport_OnlineReady  = 0x141069370ULL;
+    inline constexpr std::uintptr_t SessionTransport_Create       = 0x141070c40ULL;
+    inline constexpr std::uintptr_t SessionTransport_GetMembers   = 0x1410713d0ULL;
+    inline constexpr std::uintptr_t SessionTransport_IsActive     = 0x141071ad0ULL;
+    inline constexpr std::uintptr_t SessionTransport_Join         = 0x141071b20ULL;
+    inline constexpr std::uintptr_t SteamLobby_CreateInternal     = 0x1410876e0ULL;
+    inline constexpr std::uintptr_t SteamSessionLight_CreateLobby = 0x1410b7c30ULL;
+    inline constexpr std::uintptr_t SteamSessionLight_ReadP2P     = 0x1410b8750ULL;
 } // namespace funcs
 
 } // namespace dsr::addr

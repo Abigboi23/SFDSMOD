@@ -2,12 +2,15 @@
 #include "dsr_sdk/engine/addresses.hpp"
 #include "dsr_sdk/engine/rtti.hpp"
 #include "dsr_sdk/memory.hpp"
+#include "dsr_sdk/net/p2p_session.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #define TEST_CHECK(cond)                                                              \
@@ -148,6 +151,66 @@ void TestVerifiedAddressConstants() {
     TEST_CHECK(dsr::addr::funcs::GameDataMan_FindFreeGuestSlot == 0x1407557c0ULL);
     TEST_CHECK(dsr::addr::funcs::PlayerGameData_Ctor == 0x1407613a0ULL);
     TEST_CHECK(dsr::addr::funcs::WorldChrMan_AllocRemotePool == 0x14033ee60ULL);
+    TEST_CHECK(dsr::addr::globals::TitleStepPtr == 0x141c8b328ULL);
+    TEST_CHECK(dsr::addr::globals::SteamInterfacesPtr == 0x141a25020ULL);
+}
+
+void TestP2pCodecAndLoopback() {
+    const std::uint64_t nonce = 123456789ULL;
+    const auto req = dsr::net::EncodeDiscoverReqPacket(nonce);
+    std::uint64_t decodedNonce = 0;
+    TEST_CHECK(dsr::net::DecodeDiscoverReqPacket(req.data(), req.size(), decodedNonce));
+    TEST_CHECK(decodedNonce == nonce);
+
+    dsr::net::RoomSummary inRoom;
+    inRoom.roomName = "Anor Londo 16P";
+    inRoom.hostName = "Solaire";
+    inRoom.areaLabel = "Anor Londo";
+    inRoom.udpPort = 27099;
+    inRoom.currentPlayers = 4;
+    inRoom.maxPlayers = 16;
+    inRoom.passwordProtected = true;
+
+    const auto resp = dsr::net::EncodeDiscoverRespPacket(inRoom, nonce);
+    dsr::net::RoomSummary outRoom;
+    std::uint64_t respNonce = 0;
+    TEST_CHECK(dsr::net::DecodeDiscoverRespPacket(resp.data(), resp.size(), outRoom, respNonce));
+    TEST_CHECK(respNonce == nonce);
+    TEST_CHECK(outRoom.roomName == inRoom.roomName);
+    TEST_CHECK(outRoom.hostName == inRoom.hostName);
+    TEST_CHECK(outRoom.areaLabel == inRoom.areaLabel);
+    TEST_CHECK(outRoom.udpPort == 27099);
+    TEST_CHECK(outRoom.currentPlayers == 4);
+    TEST_CHECK(outRoom.maxPlayers == 16);
+    TEST_CHECK(outRoom.passwordProtected == true);
+
+    TEST_CHECK(dsr::net::MakeVirtualSteamId(0) != dsr::net::MakeVirtualSteamId(1));
+
+    // Loopback host -> query test on a dedicated test port
+    auto& p2p = dsr::net::P2pSessionService::Instance();
+    dsr::net::HostOptions opts;
+    opts.roomName = "Loopback Test Room";
+    opts.hostName = "Tester";
+    opts.listenPort = 28150;
+    opts.discoveryPort = 28151;
+    opts.maxPlayers = 16;
+    TEST_CHECK(p2p.StartHosting(opts));
+    TEST_CHECK(p2p.QueryServer("127.0.0.1", 28150));
+
+    bool found = false;
+    for (int i = 0; i < 30; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        for (const auto& r : p2p.DiscoveredRooms()) {
+            if (r.roomName == "Loopback Test Room" && r.udpPort == 28150) {
+                found = true;
+                break;
+            }
+        }
+        if (found) break;
+    }
+    p2p.LeaveSession();
+    p2p.Stop();
+    TEST_CHECK(found);
 }
 
 } // namespace
@@ -158,6 +221,7 @@ int main() {
     TestPointerChain();
     TestSyntheticMsvcRtti();
     TestVerifiedAddressConstants();
+    TestP2pCodecAndLoopback();
     std::puts("All dsr_sdk_tests passed!");
     return 0;
 }
