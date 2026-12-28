@@ -54,7 +54,7 @@ private:
     }
 
     void ProbeLoop() const {
-        for (int attempt = 0; attempt < 15 && running_.load(); ++attempt) {
+        for (int attempt = 0; attempt < 120 && running_.load(); ++attempt) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             const auto worldPtr = dsr::mem::TryRead<std::uintptr_t>(
                 dsr::mem::Rebase(dsr::addr::globals::WorldChrManImpPtr));
@@ -63,11 +63,12 @@ private:
                 ProbeSingleton("FrpgSessionManagerImp", dsr::addr::globals::FrpgSessionManagerImpPtr);
                 ProbeSingleton("FrpgNetManImp", dsr::addr::globals::FrpgNetManImpPtr);
                 ProbeSingleton("MsbMan", dsr::addr::globals::MsbManPtr);
+                ProbeSingleton("GameDataMan", dsr::addr::globals::GameDataManPtr);
                 return;
             }
         }
         if (running_.load()) {
-            DSR_LOG_INFO("diag", "Timed out waiting for WorldChrManImp initialization (may still be on title/boot).");
+            DSR_LOG_INFO("diag", "Timed out waiting 120s for WorldChrManImp initialization.");
         }
     }
 

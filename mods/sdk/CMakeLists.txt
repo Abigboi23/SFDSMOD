@@ -56,6 +56,7 @@ add_library(dinput8 SHARED
     src/proxy/dinput8_proxy.cpp
     src/proxy/dinput8.def
     src/modules/diagnostics_mod.cpp
+    src/modules/session_16p_mod.cpp
 )
 
 set_target_properties(dinput8 PROPERTIES

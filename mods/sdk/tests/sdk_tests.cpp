@@ -142,6 +142,12 @@ void TestVerifiedAddressConstants() {
     TEST_CHECK(dsr::addr::globals::FrpgSessionManagerImpPtr == 0x141c7d010ULL);
     TEST_CHECK(dsr::addr::globals::FrpgNetManImpPtr == 0x141c8a9a0ULL);
     TEST_CHECK(dsr::addr::globals::MsbManPtr == 0x141c7db38ULL);
+    TEST_CHECK(dsr::addr::globals::GameDataManPtr == 0x141c8a530ULL);
+    TEST_CHECK(dsr::addr::globals::GameHeapPtr == 0x141b68f10ULL);
+    TEST_CHECK(dsr::addr::funcs::GameDataMan_GetGuestSlot == 0x1407555d0ULL);
+    TEST_CHECK(dsr::addr::funcs::GameDataMan_FindFreeGuestSlot == 0x1407557c0ULL);
+    TEST_CHECK(dsr::addr::funcs::PlayerGameData_Ctor == 0x1407613a0ULL);
+    TEST_CHECK(dsr::addr::funcs::WorldChrMan_AllocRemotePool == 0x14033ee60ULL);
 }
 
 } // namespace

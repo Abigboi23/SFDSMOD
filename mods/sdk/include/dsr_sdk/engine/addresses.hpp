@@ -22,6 +22,12 @@ namespace globals {
 
     // [Observed] 0x14051dc18: mov qword ptr [0x141c7db38], rbx (MsbMan)
     inline constexpr std::uintptr_t MsbManPtr                = 0x141c7db38ULL;
+
+    // [Observed] 0x1407578eb: mov qword ptr [0x141c8a530], rax (GameDataMan size 0xf0)
+    inline constexpr std::uintptr_t GameDataManPtr           = 0x141c8a530ULL;
+
+    // [Observed] 0x14033ee81 / 0x140754c68: primary DLAllocator / GameHeap pointer
+    inline constexpr std::uintptr_t GameHeapPtr              = 0x141b68f10ULL;
 } // namespace globals
 
 /// MSVC x64 RTTI vftable VAs (.rdata) recovered via analysis/dsr_rtti_vtables.json.
@@ -40,15 +46,51 @@ namespace vtables {
 /// Verified function entry VAs (.text[0]).
 namespace funcs {
     // Singleton initialization helpers
-    inline constexpr std::uintptr_t InitWorldChrManImp       = 0x14027bf20ULL;
-    inline constexpr std::uintptr_t InitFrpgNetManImp        = 0x14015dea0ULL;
-    inline constexpr std::uintptr_t InitSessionManagers      = 0x1402c8730ULL;
+    inline constexpr std::uintptr_t InitWorldChrManImp         = 0x14027bf20ULL;
+    inline constexpr std::uintptr_t InitFrpgNetManImp          = 0x14015dea0ULL;
+    inline constexpr std::uintptr_t InitSessionManagers        = 0x1402c8730ULL;
+    inline constexpr std::uintptr_t InitGameDataMan            = 0x1407578b0ULL;
 
     // Constructors
-    inline constexpr std::uintptr_t WorldChrManImp_Ctor      = 0x14036d8d0ULL;
+    inline constexpr std::uintptr_t WorldChrManImp_Ctor        = 0x14036d8d0ULL;
     inline constexpr std::uintptr_t FrpgSessionManagerImp_Ctor = 0x1405094e0ULL;
-    inline constexpr std::uintptr_t FrpgNetManImp_Ctor       = 0x14077bbc0ULL;
-    inline constexpr std::uintptr_t MsbMan_Ctor              = 0x14051dac0ULL;
+    inline constexpr std::uintptr_t FrpgNetManImp_Ctor         = 0x14077bbc0ULL;
+    inline constexpr std::uintptr_t MsbMan_Ctor                = 0x14051dac0ULL;
+    inline constexpr std::uintptr_t GameDataMan_Ctor           = 0x140754b10ULL;
+    inline constexpr std::uintptr_t GameDataMan_Dtor           = 0x140754ff0ULL;
+
+    // Session & player slot functions
+    inline constexpr std::uintptr_t SessionManager_Create         = 0x14050a740ULL;
+    inline constexpr std::uintptr_t SessionManager_FindGuestSlot  = 0x14050d3b0ULL;
+    inline constexpr std::uintptr_t Session_OnRemoteJoin          = 0x14028c980ULL;
+
+    inline constexpr std::uintptr_t PlayerGameData_Ctor           = 0x1407613a0ULL;
+    inline constexpr std::uintptr_t GameDataMan_GetGuestSlot      = 0x1407555d0ULL; // hardcodes index <= 4, stride 0x660
+    inline constexpr std::uintptr_t GameDataMan_FindByPlayerId    = 0x140755600ULL; // hardcodes 5 guest slots
+    inline constexpr std::uintptr_t GameDataMan_FindByIdWithFlag  = 0x140755680ULL; // hardcodes 5 guest slots + outIsGuest
+    inline constexpr std::uintptr_t GameDataMan_GetByOnlineId     = 0x140755710ULL; // hardcodes index < 5
+    inline constexpr std::uintptr_t GameDataMan_FindFreeGuestSlot = 0x1407557c0ULL; // scans +0x28[0..4]
+    inline constexpr std::uintptr_t GameDataMan_ClaimGuestSlot    = 0x1407557f0ULL; // sets +0x28[slot]|=1, +0xc8[slot]=0
+    inline constexpr std::uintptr_t GameDataMan_FreeGuestSlot     = 0x140755820ULL; // clears guest[slot], +0x28[slot], +0xc8[slot]
+    inline constexpr std::uintptr_t GameDataMan_SetGuestBit1      = 0x140755880ULL; // +0x28[slot] bit 0x02
+    inline constexpr std::uintptr_t GameDataMan_SetGuestBit2      = 0x1407558b0ULL; // +0x28[slot] bit 0x04
+    inline constexpr std::uintptr_t GameDataMan_SetGuestBit3      = 0x1407558e0ULL; // +0x28[slot] bit 0x08
+    inline constexpr std::uintptr_t GameDataMan_SetGuestBit4      = 0x140755910ULL; // +0x28[slot] bit 0x10
+    inline constexpr std::uintptr_t GameDataMan_IsGuestSlotReady  = 0x140755940ULL; // +0x28[slot] == 0x1f
+    inline constexpr std::uintptr_t GameDataMan_SetExtraFlagById  = 0x140758e90ULL; // +0xc8[slot] = 1 (this, playerId)
+    inline constexpr std::uintptr_t GameDataMan_GetExtraFlagById  = 0x140758ee0ULL; // +0xc8[slot] (this, playerId)
+    inline constexpr std::uintptr_t GameDataMan_SetExtraFlagGlobal = 0x140758f30ULL; // +0xc8[slot] = 1 (playerId)
+    inline constexpr std::uintptr_t GameDataMan_GetExtraFlagGlobal = 0x140758f80ULL; // +0xc8[slot] (playerId)
+
+    inline constexpr std::uintptr_t OnlineId_IsLocal              = 0x1410666a0ULL;
+    inline constexpr std::uintptr_t OnlineId_Copy                 = 0x141065db0ULL;
+    inline constexpr std::uintptr_t WorldChrMan_SlotEntry_Ctor    = 0x14031d4b0ULL; // constructs 0x38-byte pool entry
+    inline constexpr std::uintptr_t WorldChrMan_AllocSlotPool     = 0x14033ec50ULL; // MapArea pool allocator (uses MsbRes)
+    inline constexpr std::uintptr_t WorldChrMan_AllocRemotePool   = 0x14033ee60ULL; // allocates WorldChrManImp+0x38 (6 * 0x38)
+    inline constexpr std::uintptr_t WorldChrMan_AllocPool2        = 0x14033ef00ULL; // allocates WorldChrManImp+0x50 (15 * 0x38)
+    inline constexpr std::uintptr_t WorldChrMan_FreeSlotPool      = 0x14033efa0ULL; // frees pool->entries via GameHeap
+    inline constexpr std::uintptr_t WorldChrMan_BindRemoteSlot    = 0x1403718f0ULL; // jumps into .text[8] @ 0x142a8e7b9
+    inline constexpr std::uintptr_t MsbRes_GetPartCount           = 0x14051f780ULL; // returns MSB count for partType <= 0xb
 } // namespace funcs
 
 } // namespace dsr::addr
