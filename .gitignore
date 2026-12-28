@@ -1,0 +1,34 @@
+# Reverse engineering outputs, snapshots, and mass decompilation dumps
+analysis/
+decompiled/
+*.snapshot.json
+*.evidence.json
+
+# Game binaries, assets, and saves (never commit copyrighted game files)
+*.exe
+*.dll
+*.pdb
+*.gpr
+*.rep/
+*.gzf
+*.dcx
+*.bnd
+*.msb
+*.sl2
+
+# Build outputs
+build/
+out/
+bin/
+obj/
+*.o
+*.obj
+*.lib
+*.exp
+*.a
+
+# Python / Node local artifacts
+__pycache__/
+*.pyc
+.venv/
+node_modules/

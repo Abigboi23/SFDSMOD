@@ -1,0 +1,6 @@
+[submodule "rea"]
+	path = rea
+	url = https://github.com/morluto/rea.git
+[submodule "editor"]
+	path = editor
+	url = https://github.com/soulsmods/DSMapStudio.git
